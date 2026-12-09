@@ -1,0 +1,33 @@
+# Python & Cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+
+# 本地 AI Agent 规范、进度账本与技能（不推公开仓库）
+arch.md
+GEMINI.md
+RECORD.md
+skills/
+.gemini/
+.agent/
+# 如不想把原始架构草稿推到公开仓库，取消下一行注释
+# arch.md
+
+# 实验产物、模型权重、大文件与数据
+outputs/
+logs/
+wandb/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.ckpt
+*.csv
+*.jsonl
+*.pdf
