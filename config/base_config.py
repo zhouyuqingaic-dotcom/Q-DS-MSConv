@@ -56,6 +56,7 @@ class BaseConfig:
     max_grad_norm: float = 1.0
     log_every_steps: int = 10
     output_root: str = "outputs"
+    log_dir: str = "logs"
 
     # === 单卡评测与推理生成超参 ===
     max_new_tokens: int = 32
@@ -79,13 +80,20 @@ class BaseConfig:
     )
 
     def get_output_dir(self) -> str:
-        """返回标准实验产物目录：outputs/<dataset>/<exp_name>_seed<seed>。"""
+        """返回标准实验产物目录：<output_root>/<dataset>/<exp_name>_seed<seed>。"""
         assert self.dataset_name, "dataset_name 不能为空，请通过 get_config(<dataset>) 获取领域配置"
         return os.path.join(
             self.output_root,
             self.dataset_name,
             f"{self.exp_name}_seed{self.seed}",
         )
+
+    def get_log_dir(self, root_dir: str = "") -> str:
+        """返回日志目录路径；若配置为相对路径且传入项目根目录，则自动拼接绝对路径。"""
+        assert self.log_dir, "log_dir 不能为空"
+        if os.path.isabs(self.log_dir) or not root_dir:
+            return self.log_dir
+        return os.path.join(root_dir, self.log_dir)
 
     def to_dict(self) -> dict:
         """序列化为普通字典，便于写入 config.json 快照。"""

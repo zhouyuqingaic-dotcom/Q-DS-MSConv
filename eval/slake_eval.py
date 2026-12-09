@@ -41,18 +41,20 @@ from utils import (
 
 
 def parse_args() -> argparse.Namespace:
-    """解析 SLAKE 评测与 LLM 复核命令行参数。"""
+    """解析 SLAKE 评测与 LLM 复核命令行参数（未传入项默认直接读取 config/slake_config.py）。"""
     parser = argparse.ArgumentParser(description="SLAKE 单卡独立评测 + DeepSeek 临床语义裁判")
     # === 基础评测参数 ===
     parser.add_argument("--split", type=str, default="test", help="评测划分：train / val / test")
-    parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认 en）")
+    parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认读 SlakeConfig）")
     parser.add_argument("--ckpt", type=str, default=None, help="Adapter 权重路径（不传则测 Zero-Shot Base）")
-    parser.add_argument("--batch_size", type=int, default=None, help="单卡评测 batch size（默认 8）")
-    parser.add_argument("--max_new_tokens", type=int, default=None, help="最大生成 token 数（默认 32）")
+    parser.add_argument("--batch_size", type=int, default=None, help="单卡评测 batch size（默认读 SlakeConfig）")
+    parser.add_argument("--max_new_tokens", type=int, default=None, help="最大生成 token 数（默认读 SlakeConfig）")
     parser.add_argument("--max_samples", type=int, default=None, help="仅评测前 N 条样本（冒烟调试用）")
-    parser.add_argument("--exp_name", type=str, default=None, help="实验名称（决定输出目录与日志名）")
-    parser.add_argument("--seed", type=int, default=42, help="随机种子")
-    parser.add_argument("--output_dir", type=str, default=None, help="自定义输出目录")
+    parser.add_argument("--exp_name", type=str, default=None, help="覆盖实验名称（默认读 SlakeConfig；Zero-Shot 为 zero_shot_base）")
+    parser.add_argument("--seed", type=int, default=None, help="覆盖随机种子（默认读 SlakeConfig）")
+    parser.add_argument("--output_root", type=str, default=None, help="覆盖产物根目录（默认读 SlakeConfig）")
+    parser.add_argument("--output_dir", type=str, default=None, help="直接指定完整输出目录")
+    parser.add_argument("--log_dir", type=str, default=None, help="覆盖日志目录（默认读 SlakeConfig）")
 
     # === 集成 DeepSeek LLM-Judge 参数 ===
     parser.add_argument(
@@ -133,10 +135,16 @@ def run_judge_only_mode(args: argparse.Namespace) -> None:
     pred_path = Path(args.judge_only).resolve()
     assert pred_path.is_file(), f"找不到预测结果文件: {pred_path}"
 
-    cfg = get_config("slake", **({"lang": args.lang} if args.lang else {}))
+    cfg_overrides: dict = {}
+    if args.lang is not None:
+        cfg_overrides["lang"] = args.lang
+    if args.log_dir is not None:
+        cfg_overrides["log_dir"] = args.log_dir
+    cfg = get_config("slake", **cfg_overrides)
+
     prefix, split, inferred_exp, inferred_seed = infer_pred_meta(str(pred_path))
     exp_name = args.exp_name or inferred_exp
-    seed = args.seed if args.exp_name is not None else inferred_seed
+    seed = args.seed if args.seed is not None else inferred_seed
     output_dir = str(pred_path.parent)
 
     with open(pred_path, "r", encoding="utf-8") as f:
@@ -147,7 +155,7 @@ def run_judge_only_mode(args: argparse.Namespace) -> None:
         stage="judge", dataset="slake", exp_name=exp_name, seed=seed, split=split, lang=cfg.lang
     )
     logger = ExperimentLogger(
-        output_dir=output_dir, enabled=True, log_dir=os.path.join(ROOT_DIR, "logs"), log_name=log_name
+        output_dir=output_dir, enabled=True, log_dir=cfg.get_log_dir(ROOT_DIR), log_name=log_name
     )
     logger.log(f"启动 SLAKE 纯 CPU 补评模式 | pred_file={pred_path}")
     logger.log(f"日志文件: {logger.project_log_file}")
@@ -188,7 +196,13 @@ def main() -> None:
     if judge_cfg is not None:
         judge_cfg.validate()
 
-    overrides = {"seed": args.seed}
+    overrides: dict = {}
+    if args.seed is not None:
+        overrides["seed"] = args.seed
+    if args.output_root is not None:
+        overrides["output_root"] = args.output_root
+    if args.log_dir is not None:
+        overrides["log_dir"] = args.log_dir
     if args.lang is not None:
         overrides["lang"] = args.lang
     if args.batch_size is not None:
@@ -208,7 +222,7 @@ def main() -> None:
         stage="eval", dataset="slake", exp_name=cfg.exp_name, seed=cfg.seed, split=args.split, lang=cfg.lang
     )
     logger = ExperimentLogger(
-        output_dir=output_dir, enabled=True, log_dir=os.path.join(ROOT_DIR, "logs"), log_name=log_name
+        output_dir=output_dir, enabled=True, log_dir=cfg.get_log_dir(ROOT_DIR), log_name=log_name
     )
     logger.save_config(cfg, filename=f"eval_{args.split}_config.json")
 

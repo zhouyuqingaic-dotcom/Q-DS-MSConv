@@ -52,18 +52,20 @@ from utils import (
 
 
 def parse_args() -> argparse.Namespace:
-    """解析 SLAKE 训练命令行参数。"""
+    """解析 SLAKE 训练命令行参数（未传入项默认直接读取 config/slake_config.py）。"""
     parser = argparse.ArgumentParser(description="SLAKE 双卡 DeepSpeed ZeRO-2 训练脚本")
     parser.add_argument("--local_rank", type=int, default=0, help="分布式框架注入的本地卡号")
-    parser.add_argument("--exp_name", type=str, default="v2p_base", help="实验名称")
-    parser.add_argument("--seed", type=int, default=42, help="随机种子")
-    parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认 en）")
+    parser.add_argument("--exp_name", type=str, default=None, help="覆盖实验名称（默认读 SlakeConfig）")
+    parser.add_argument("--seed", type=int, default=None, help="覆盖随机种子（默认读 SlakeConfig）")
+    parser.add_argument("--output_root", type=str, default=None, help="覆盖产物根目录（默认读 SlakeConfig）")
+    parser.add_argument("--log_dir", type=str, default=None, help="覆盖日志目录（默认读 SlakeConfig）")
+    parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认读 SlakeConfig）")
     parser.add_argument("--use_spatial_gate", action="store_true", help="是否开启可选 Q-SF 空间门控")
-    parser.add_argument("--epochs", type=int, default=None, help="训练轮数（默认 5）")
-    parser.add_argument("--batch_size", type=int, default=None, help="单卡微批大小（默认 4）")
-    parser.add_argument("--eval_batch_size", type=int, default=None, help="验证单卡批大小（默认 8）")
-    parser.add_argument("--grad_accum", type=int, default=None, help="梯度累积步数（默认 4）")
-    parser.add_argument("--lr", type=float, default=None, help="峰值学习率（默认 2e-4）")
+    parser.add_argument("--epochs", type=int, default=None, help="训练轮数（默认读 SlakeConfig）")
+    parser.add_argument("--batch_size", type=int, default=None, help="单卡微批大小（默认读 SlakeConfig）")
+    parser.add_argument("--eval_batch_size", type=int, default=None, help="验证单卡批大小（默认读 SlakeConfig）")
+    parser.add_argument("--grad_accum", type=int, default=None, help="梯度累积步数（默认读 SlakeConfig）")
+    parser.add_argument("--lr", type=float, default=None, help="峰值学习率（默认读 SlakeConfig）")
     parser.add_argument("--max_train_samples", type=int, default=None, help="仅用前 N 条训练（冒烟用）")
     parser.add_argument("--max_val_samples", type=int, default=None, help="仅用前 N 条验证（冒烟用）")
     parser.add_argument("--skip_val", action="store_true", help="跳过每轮验证（极端调试用）")
@@ -77,12 +79,18 @@ def main() -> None:
     # === 1. 初始化双卡分布式，并强制校验无 NVLink A40 通信红线 ===
     rank, local_rank, world_size, device = init_distributed(require_nccl_env=True)
 
-    # === 2. 构建 SLAKE 配置与纯净日志器 ===
-    overrides = {
-        "exp_name": args.exp_name,
-        "seed": args.seed,
-        "use_spatial_gate": args.use_spatial_gate,
-    }
+    # === 2. 构建 SLAKE 配置（优先尊重 config/slake_config.py，命令行显式传入时覆盖） ===
+    overrides: dict = {}
+    if args.exp_name is not None:
+        overrides["exp_name"] = args.exp_name
+    if args.seed is not None:
+        overrides["seed"] = args.seed
+    if args.output_root is not None:
+        overrides["output_root"] = args.output_root
+    if args.log_dir is not None:
+        overrides["log_dir"] = args.log_dir
+    if args.use_spatial_gate:
+        overrides["use_spatial_gate"] = True
     if args.lang is not None:
         overrides["lang"] = args.lang
     if args.epochs is not None:
@@ -106,7 +114,7 @@ def main() -> None:
     logger = ExperimentLogger(
         output_dir=output_dir,
         enabled=is_main_process(),
-        log_dir=os.path.join(ROOT_DIR, "logs"),
+        log_dir=cfg.get_log_dir(ROOT_DIR),
         log_name=log_name,
     )
     logger.save_config(cfg)

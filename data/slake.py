@@ -42,11 +42,18 @@ class SlakeDataset(BaseVQADataset):
         with open(json_path, "r", encoding="utf-8") as f:
             raw_items: list[dict[str, Any]] = json.load(f)
 
-        self.samples: list[dict[str, Any]] = [
-            item
-            for item in raw_items
-            if cfg.lang == "all" or item.get("q_lang") == cfg.lang
-        ]
+        # 过滤语种，并剔除原始数据集中缺失 question / answer 的脏标注（如 SLAKE train.json 的 qid=1622 空答案）
+        self.samples: list[dict[str, Any]] = []
+        self.skipped_invalid_count: int = 0
+        for item in raw_items:
+            if cfg.lang != "all" and item.get("q_lang") != cfg.lang:
+                continue
+            q_text = str(item.get("question", "")).strip()
+            a_text = str(item.get("answer", "")).strip()
+            if not q_text or not a_text:
+                self.skipped_invalid_count += 1
+                continue
+            self.samples.append(item)
         assert len(self.samples) > 0, f"过滤后 SLAKE 样本为空: split={split}, lang={cfg.lang}"
 
     def __len__(self) -> int:

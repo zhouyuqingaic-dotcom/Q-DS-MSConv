@@ -39,18 +39,25 @@ from utils import (
 
 
 def parse_args() -> argparse.Namespace:
-    """解析 SLAKE 同屏对比推理命令行参数。"""
+    """解析 SLAKE 同屏对比推理命令行参数（未传入项默认直接读取 config/slake_config.py）。"""
     parser = argparse.ArgumentParser(description="SLAKE 单卡 Base vs Adapter 同屏对比推理")
-    parser.add_argument("--ckpt", type=str, required=True, help="Adapter 增量权重路径（.pt）")
+    parser.add_argument(
+        "--ckpt",
+        type=str,
+        default=None,
+        help="Adapter 增量权重路径（默认自动指向 <output_dir>/best_adapter.pt）",
+    )
     parser.add_argument("--split", type=str, default="test", help="抽样划分：train / val / test")
-    parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认 en）")
-    parser.add_argument("--exp_name", type=str, default="v2p_base", help="实验名称（用于日志命名）")
+    parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认读 SlakeConfig）")
+    parser.add_argument("--exp_name", type=str, default=None, help="覆盖实验名称（默认读 SlakeConfig）")
+    parser.add_argument("--seed", type=int, default=None, help="覆盖随机种子（默认读 SlakeConfig）")
+    parser.add_argument("--output_root", type=str, default=None, help="覆盖产物根目录（默认读 SlakeConfig）")
+    parser.add_argument("--log_dir", type=str, default=None, help="覆盖日志目录（默认读 SlakeConfig）")
     parser.add_argument("--num_samples", type=int, default=5, help="从 SLAKE 抽取前 N 条样本对比")
     parser.add_argument("--indices", type=str, default=None, help="指定样本下标，逗号分隔，如 0,3,10")
     parser.add_argument("--image", type=str, default=None, help="自定义医学图像路径（需配 --question）")
     parser.add_argument("--question", type=str, default=None, help="自定义提问文本")
-    parser.add_argument("--max_new_tokens", type=int, default=None, help="最大生成 token 数（默认 32）")
-    parser.add_argument("--seed", type=int, default=42, help="随机种子")
+    parser.add_argument("--max_new_tokens", type=int, default=None, help="最大生成 token 数（默认读 SlakeConfig）")
     parser.add_argument(
         "--use_llm_judge",
         action="store_true",
@@ -75,7 +82,15 @@ def main() -> None:
         # 在加载 8B 模型前先校验 API Key，避免加载完模型才报错
         judge_client = DeepSeekJudgeClient(judge_cfg)
 
-    overrides = {"exp_name": args.exp_name, "seed": args.seed}
+    overrides: dict = {}
+    if args.exp_name is not None:
+        overrides["exp_name"] = args.exp_name
+    if args.seed is not None:
+        overrides["seed"] = args.seed
+    if args.output_root is not None:
+        overrides["output_root"] = args.output_root
+    if args.log_dir is not None:
+        overrides["log_dir"] = args.log_dir
     if args.lang is not None:
         overrides["lang"] = args.lang
     if args.max_new_tokens is not None:
@@ -83,6 +98,7 @@ def main() -> None:
 
     cfg = get_config("slake", **overrides)
     seed_everything(cfg.seed)
+    ckpt_path = args.ckpt or os.path.join(cfg.get_output_dir(), "best_adapter.pt")
 
     split_tag = "custom" if args.image is not None else args.split
     log_name = build_log_filename(
@@ -91,7 +107,7 @@ def main() -> None:
     logger = ExperimentLogger(
         output_dir=cfg.get_output_dir(),
         enabled=True,
-        log_dir=os.path.join(ROOT_DIR, "logs"),
+        log_dir=cfg.get_log_dir(ROOT_DIR),
         log_name=log_name,
     )
     visible_gpus = os.environ.get("CUDA_VISIBLE_DEVICES", "all")
@@ -104,7 +120,7 @@ def main() -> None:
     logger.log(f"日志文件: {logger.project_log_file}")
 
     # === 2. 加载单卡底座 + Adapter 增量权重 ===
-    processor, model, injector, collator = load_infer_model(cfg, ckpt_path=args.ckpt, device_index=0)
+    processor, model, injector, collator = load_infer_model(cfg, ckpt_path=ckpt_path, device_index=0)
 
     # === 3. 准备待对比样本（支持自定义图像或 SLAKE 数据集抽样） ===
     samples: list[dict] = []
@@ -135,7 +151,7 @@ def main() -> None:
 
     # === 4. 逐条同屏对比 Base vs Ours（可选附带 DeepSeek 裁判打分与理由） ===
     logger.log("=" * 88)
-    logger.log(f"SLAKE Base vs Q-DS-MSConv 同屏对比 | ckpt={args.ckpt} | samples={len(samples)}")
+    logger.log(f"SLAKE Base vs Q-DS-MSConv 同屏对比 | ckpt={ckpt_path} | samples={len(samples)}")
     logger.log("=" * 88)
     for idx, sample in enumerate(samples, start=1):
         base_pred, ours_pred = compare_one_sample(

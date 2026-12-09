@@ -21,21 +21,44 @@ class SlakeConfig(BaseConfig):
     dataset_name: str = "slake"
     data_root: str = "/home/yuqing/Datas/SLAKE/Slake1.0"
 
+    # === SLAKE 实验默认命名、随机种子与产物/日志路径（直接改这里即可生效，无需每次传 CLI 参数） ===
+    exp_name: str = "v2p_base"
+    seed: int = 42
+    output_root: str = "outputs"     # 实际产物目录：outputs/slake/<exp_name>_seed<seed>/
+    log_dir: str = "logs/slake"      # 实际日志目录：logs/slake/<stage>_slake_...log
+
     # SLAKE 真实目录内验证集文件名为 validate.json（非 val.json）
     train_split: str = "train"
     val_split: str = "validate"
     test_split: str = "test"
 
-    # 语种开关：支持 "en"（英文主流基准）、"zh"（中文）、"all"（双语）
+    # 语种开关：
+    # - "en"（推荐主基准）：SLAKE-EN（train 4,918 / val 1,053 / test 1,061），与 LLaVA-Med / BiomedGPT 等顶会论文直接对齐；
+    # - "zh"：仅中文；"all"：中英双语（注意：若切换为 "all"，请同步将下方 system_prompt 改为兼容中文 "是/否" 的版本）
     lang: str = "en"
+
+    # === SLAKE 专属双卡训练调度超参（不同数据集样本量差异大，各数据集在各自 *_config.py 独立调优） ===
+    # SLAKE-EN 有效训练集 4,918 条；双卡 global_batch = 2 * 4 * 4 = 32 -> 每 Epoch 约 154 优化步，5 Epoch 共约 770 步
+    epochs: int = 5
+    per_device_train_batch_size: int = 4
+    per_device_eval_batch_size: int = 8
+    gradient_accumulation_steps: int = 4
+    learning_rate: float = 2e-4
+    weight_decay: float = 0.01
+    warmup_ratio: float = 0.05       # 约前 39 步线性预热，配合 Q-DS-MSConv 三拍零扰动冷启动平稳唤醒
+    max_grad_norm: float = 1.0
+    log_every_steps: int = 10
 
     # 医学影像分辨率上下限（28 = patch_size 14 * spatial_merge_size 2）
     min_pixels: int = 256 * 28 * 28
     max_pixels: int = 512 * 28 * 28
 
+    # 置于 system 角色中约束回答格式：既能抑制模型啰嗦输出，又不污染 user 问题段（保证 NODE 1B 聚焦真实医学提问词）
     system_prompt: str = (
-        "You are a helpful medical visual question answering assistant. "
-        "Answer the question concisely based on the medical image."
+        "Answer the question briefly and directly based on the image. "
+        "Use a short medical term or phrase when possible. "
+        "For yes/no questions, answer with yes or no. "
+        "Do not add unnecessary explanation."
     )
     max_new_tokens: int = 32
 
