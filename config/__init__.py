@@ -12,16 +12,20 @@
 from config.base_config import BaseConfig
 from config.ds_config import build_ds_config
 from config.llm_config import LLMJudgeConfig
+from config.pathvqa_config import PathVQAConfig
 from config.slake_config import SlakeConfig
+from config.vqa_rad_config import VqaRadConfig
 
 CONFIG_REGISTRY: dict[str, type[BaseConfig]] = {
     "slake": SlakeConfig,
+    "vqa_rad": VqaRadConfig,
+    "pathvqa": PathVQAConfig,
 }
 
 
 def get_config(name: str, **overrides) -> BaseConfig:
     """按数据集名称构建配置对象，对未知数据集或非法字段立即断言报错。"""
-    key = name.strip().lower()
+    key = name.strip().lower().replace("-", "_")
     assert key in CONFIG_REGISTRY, (
         f"未注册的数据集配置: '{name}'，当前可选: {sorted(CONFIG_REGISTRY.keys())}"
     )
@@ -37,6 +41,8 @@ def get_config(name: str, **overrides) -> BaseConfig:
 __all__ = [
     "BaseConfig",
     "SlakeConfig",
+    "VqaRadConfig",
+    "PathVQAConfig",
     "LLMJudgeConfig",
     "CONFIG_REGISTRY",
     "get_config",

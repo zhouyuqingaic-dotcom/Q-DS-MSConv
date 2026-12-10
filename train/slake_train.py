@@ -60,6 +60,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output_root", type=str, default=None, help="覆盖产物根目录（默认读 SlakeConfig）")
     parser.add_argument("--log_dir", type=str, default=None, help="覆盖日志目录（默认读 SlakeConfig）")
     parser.add_argument("--lang", type=str, default=None, help="语种过滤：en / zh / all（默认读 SlakeConfig）")
+    parser.add_argument(
+        "--adapter_type",
+        type=str,
+        choices=["q_ds_msconv", "lora"],
+        default=None,
+        help="挂载微调结构：q_ds_msconv（默认）或 lora（同参数量基线）",
+    )
+    parser.add_argument("--lora_r", type=int, default=None, help="LoRA 秩（仅 adapter_type=lora 生效，默认 10）")
+    parser.add_argument("--lora_alpha", type=int, default=None, help="LoRA 缩放系数（仅 adapter_type=lora 生效，默认 20）")
     parser.add_argument("--use_spatial_gate", action="store_true", help="是否开启可选 Q-SF 空间门控")
     parser.add_argument("--epochs", type=int, default=None, help="训练轮数（默认读 SlakeConfig）")
     parser.add_argument("--batch_size", type=int, default=None, help="单卡微批大小（默认读 SlakeConfig）")
@@ -89,6 +98,12 @@ def main() -> None:
         overrides["output_root"] = args.output_root
     if args.log_dir is not None:
         overrides["log_dir"] = args.log_dir
+    if args.adapter_type is not None:
+        overrides["adapter_type"] = args.adapter_type
+    if args.lora_r is not None:
+        overrides["lora_r"] = args.lora_r
+    if args.lora_alpha is not None:
+        overrides["lora_alpha"] = args.lora_alpha
     if args.use_spatial_gate:
         overrides["use_spatial_gate"] = True
     if args.lang is not None:
@@ -123,13 +138,14 @@ def main() -> None:
     gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
     logger.log(
         f"启动 SLAKE 训练 | lang={cfg.lang} | exp={cfg.exp_name} | seed={cfg.seed} | "
-        f"world_size={world_size} | CUDA_VISIBLE_DEVICES={visible_gpus} ({gpu_name}) | Q-SF={cfg.use_spatial_gate}"
+        f"world_size={world_size} | CUDA_VISIBLE_DEVICES={visible_gpus} ({gpu_name}) | "
+        f"adapter={cfg.adapter_type} | Q-SF={cfg.use_spatial_gate}"
     )
     logger.log(f"日志文件: {logger.project_log_file}")
 
-    # === 3. 加载冻结底座与 Q-DS-MSConv Adapter ===
+    # === 3. 加载冻结底座与 Adapter（Q-DS-MSConv 或 LoRA） ===
     processor, model, injector = load_model_and_adapter(cfg, local_rank=local_rank)
-    logger.log(f"Adapter 已挂载，可训练参数量: {injector.adapter.count_trainable_params():,}")
+    logger.log(f"Adapter ({cfg.adapter_type}) 已挂载，可训练参数量: {injector.count_trainable_params():,}")
 
     # === 4. 构建 SLAKE 训练/验证集与 DeepSpeed ZeRO-2 引擎 ===
     train_ds = build_dataset(cfg, split="train")

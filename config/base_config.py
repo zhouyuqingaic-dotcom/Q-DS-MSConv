@@ -21,12 +21,20 @@ class BaseConfig:
     model_path: str = "/home/yuqing/Models/Qwen3-VL-8B-Instruct"
     dtype: str = "bfloat16"
 
-    # === Q-DS-MSConv V2+ 架构超参（与 arch.md 严格一致） ===
+    # === Adapter 类型与 Q-DS-MSConv V2+ 架构超参（与 arch.md 严格一致） ===
+    adapter_type: str = "q_ds_msconv"  # 可选："q_ds_msconv"（主方法）或 "lora"（同参数量基线）
     hidden_dim: int = 4096
     bottleneck_dim: int = 256
     ffn_dim: int = 512
     num_streams: int = 4
     use_spatial_gate: bool = False  # False -> 9,878,400 参数；True -> 10,140,544 参数
+
+    # === 同参数量 LLM-LoRA 强基线超参（仅 adapter_type="lora" 时生效） ===
+    # 36 层 LLM 注意力层 (q/k/v/o_proj) 在 r=10 下精确 9,584,640（9.58M）可训练参数
+    lora_r: int = 10
+    lora_alpha: int = 20
+    lora_dropout: float = 0.05
+    lora_target_modules: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
 
     # === 数据集通用占位（具体领域差异在 config/<dataset>_config.py 中覆盖） ===
     dataset_name: str = ""

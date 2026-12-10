@@ -45,9 +45,9 @@ class LLMJudgeConfig:
     )
 
     # === 2. 确定性裁判解码参数 ===
-    # 温度固定 0.0 保证多次评测结果尽可能一致；max_tokens=256 足以容纳简短理由 + score 字段
+    # 温度固定 0.0 保证多次评测结果尽可能一致；max_tokens=512 防止复杂病理/医学边界题理由过长导致 JSON 截断
     temperature: float = field(default_factory=lambda: _env_float("DEEPSEEK_TEMPERATURE", 0.0))
-    max_tokens: int = field(default_factory=lambda: _env_int("DEEPSEEK_MAX_TOKENS", 256))
+    max_tokens: int = field(default_factory=lambda: _env_int("DEEPSEEK_MAX_TOKENS", 512))
     # DeepSeek V4 默认开启 thinking 思维链，裁判场景显式关闭以提速并确保纯 JSON 输出
     disable_thinking: bool = True
 
@@ -78,3 +78,4 @@ class LLMJudgeConfig:
         data = asdict(self)
         data["api_key"] = "***REDACTED***" if self.api_key else ""
         return data
+

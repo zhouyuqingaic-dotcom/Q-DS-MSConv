@@ -22,7 +22,7 @@ from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
 from config.base_config import BaseConfig
 from data import QwenVLCollator
-from model import QDSMSConvInjector
+from model import LoraInjector, QDSMSConvInjector
 from utils import (
     ExperimentLogger,
     all_gather_objects,
@@ -41,8 +41,8 @@ def resolve_dtype(dtype_name: str) -> torch.dtype:
 def load_model_and_adapter(
     cfg: BaseConfig,
     local_rank: int,
-) -> tuple[AutoProcessor, Qwen3VLForConditionalGeneration, QDSMSConvInjector]:
-    """在指定本地卡加载冻结 Qwen3-VL-8B 底座，并无侵入挂载 Q-DS-MSConv Adapter。"""
+):
+    """在指定本地卡加载冻结 Qwen3-VL-8B 底座，并按 cfg.adapter_type 挂载 Q-DS-MSConv 或 LoRA。"""
     processor = AutoProcessor.from_pretrained(
         cfg.model_path, min_pixels=cfg.min_pixels, max_pixels=cfg.max_pixels
     )
@@ -51,7 +51,12 @@ def load_model_and_adapter(
         dtype=resolve_dtype(cfg.dtype),
         device_map={"": local_rank},
     )
-    injector = QDSMSConvInjector.from_config(model, processor.tokenizer, cfg)
+    if cfg.adapter_type == "q_ds_msconv":
+        injector = QDSMSConvInjector.from_config(model, processor.tokenizer, cfg)
+    elif cfg.adapter_type == "lora":
+        injector = LoraInjector.from_config(model, processor.tokenizer, cfg)
+    else:
+        raise AssertionError(f"不支持的 adapter_type: {cfg.adapter_type}")
     return processor, model, injector
 
 
@@ -59,22 +64,16 @@ def build_train_val_loaders(
     cfg: BaseConfig,
     processor: AutoProcessor,
     train_ds,
-    val_ds,
-    rank: int,
-    world_size: int,
-) -> tuple[DataLoader, DataLoader, Optional[DistributedSampler]]:
-    """构造分布式训练/验证 DataLoader（训练右填充防标签泄漏，验证左填充对齐生成）。"""
+    val_ds=None,
+    rank: int = 0,
+    world_size: int = 1,
+) -> tuple[DataLoader, Optional[DataLoader], Optional[DistributedSampler]]:
+    """构造分布式训练/验证 DataLoader（训练右填充防标签泄漏；无验证集时 val_ds=None 返回 None）。"""
     train_sampler = (
         DistributedSampler(train_ds, num_replicas=world_size, rank=rank, shuffle=True, seed=cfg.seed)
         if world_size > 1
         else None
     )
-    val_sampler = (
-        DistributedSampler(val_ds, num_replicas=world_size, rank=rank, shuffle=False, drop_last=False)
-        if world_size > 1
-        else None
-    )
-
     train_loader = DataLoader(
         train_ds,
         batch_size=cfg.per_device_train_batch_size,
@@ -83,6 +82,15 @@ def build_train_val_loaders(
         num_workers=cfg.num_workers,
         collate_fn=QwenVLCollator(processor, cfg.system_prompt, mode="train"),
         drop_last=False,
+    )
+
+    if val_ds is None:
+        return train_loader, None, train_sampler
+
+    val_sampler = (
+        DistributedSampler(val_ds, num_replicas=world_size, rank=rank, shuffle=False, drop_last=False)
+        if world_size > 1
+        else None
     )
     val_loader = DataLoader(
         val_ds,
@@ -156,6 +164,8 @@ def distributed_validate(
     val_loader: DataLoader,
     device: torch.device,
     max_new_tokens: int,
+    logger: Optional[ExperimentLogger] = None,
+    log_every_batches: int = 50,
 ) -> dict:
     """在验证集上多卡并行贪心生成，跨卡汇总后按样本 id 去重（消除奇数集尾部补齐重复）。"""
     injector.set_eval_mode()
@@ -165,7 +175,8 @@ def distributed_validate(
     model.generation_config.top_k = None
 
     local_records: list[tuple[str, str, str, str]] = []
-    for batch in val_loader:
+    total_batches = len(val_loader)
+    for batch_idx, batch in enumerate(val_loader, start=1):
         model_inputs = {k: v.to(device) for k, v in batch["model_inputs"].items()}
         prompt_len = model_inputs["input_ids"].shape[1]
 
@@ -179,6 +190,11 @@ def distributed_validate(
             batch["ids"], decoded, batch["answers"], batch["categories"]
         ):
             local_records.append((sid, pred.strip(), ref, cat))
+
+        if logger is not None and (
+            batch_idx % log_every_batches == 0 or batch_idx == total_batches
+        ):
+            logger.log(f"验证进度 (Rank0): Batch {batch_idx}/{total_batches}")
 
     gathered_lists = all_gather_objects(local_records)
     # 按样本 id 严格去重，保证 DistributedSampler(drop_last=False) 补齐的样本不重复计分

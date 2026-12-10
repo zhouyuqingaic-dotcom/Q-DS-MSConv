@@ -17,11 +17,13 @@ from model.blocks import (
     StreamRMSNorm,
 )
 from model.injector import QDSMSConvInjector
+from model.lora_injector import LoraInjector
 from model.q_ds_msconv import EXACT_PARAMS_BASE, EXACT_PARAMS_QSF, QDSMSConv
 
 __all__ = [
     "QDSMSConv",
     "QDSMSConvInjector",
+    "LoraInjector",
     "EXACT_PARAMS_BASE",
     "EXACT_PARAMS_QSF",
     "RMSNorm",

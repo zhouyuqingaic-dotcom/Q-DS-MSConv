@@ -44,16 +44,23 @@ def load_eval_model(
     """单卡加载 Qwen3-VL-8B 底座，若传入 ckpt_path 则自动读取结构配置并挂载 Adapter。"""
     import torch
     from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
-    from model import QDSMSConvInjector
+    from model import LoraInjector, QDSMSConvInjector
 
     dtype_map = {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}
     assert cfg.dtype in dtype_map, f"不支持的精度配置: {cfg.dtype}"
 
     if ckpt_path is not None:
         assert os.path.isfile(ckpt_path), f"指定的 Adapter 权重不存在: {ckpt_path}"
-        # 从权重元数据自动同步 use_spatial_gate，避免手动漏传 --use_spatial_gate 导致加载失败
+        # 从权重元数据自动同步 adapter_type 与结构超参，兼容 Q-DS-MSConv（含 Q-SF）与 LoRA 权重
         ckpt_meta = torch.load(ckpt_path, map_location="cpu", weights_only=True)["arch_config"]
-        cfg.use_spatial_gate = bool(ckpt_meta["use_spatial_gate"])
+        cfg.adapter_type = str(ckpt_meta.get("adapter_type", "q_ds_msconv"))
+        if cfg.adapter_type == "lora":
+            cfg.lora_r = int(ckpt_meta["lora_r"])
+            cfg.lora_alpha = int(ckpt_meta["lora_alpha"])
+            cfg.lora_dropout = float(ckpt_meta.get("lora_dropout", cfg.lora_dropout))
+            cfg.lora_target_modules = tuple(ckpt_meta["lora_target_modules"])
+        else:
+            cfg.use_spatial_gate = bool(ckpt_meta["use_spatial_gate"])
 
     processor = AutoProcessor.from_pretrained(
         cfg.model_path, min_pixels=cfg.min_pixels, max_pixels=cfg.max_pixels
@@ -65,7 +72,12 @@ def load_eval_model(
     injector = None
     arch_info = None
     if ckpt_path is not None:
-        injector = QDSMSConvInjector.from_config(model, processor.tokenizer, cfg)
+        if cfg.adapter_type == "lora":
+            injector = LoraInjector.from_config(model, processor.tokenizer, cfg)
+        elif cfg.adapter_type == "q_ds_msconv":
+            injector = QDSMSConvInjector.from_config(model, processor.tokenizer, cfg)
+        else:
+            raise AssertionError(f"不支持的权重 adapter_type: {cfg.adapter_type}")
         arch_info = injector.load_adapter(ckpt_path)
 
     return processor, model, injector, arch_info

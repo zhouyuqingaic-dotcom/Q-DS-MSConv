@@ -21,7 +21,7 @@ from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
 from config.base_config import BaseConfig
 from data import QwenVLCollator
-from model import QDSMSConvInjector
+from model import LoraInjector, QDSMSConvInjector
 from utils import build_judge_user_prompt, normalize_answer, parse_judge_response
 
 
@@ -29,11 +29,18 @@ def load_infer_model(
     cfg: BaseConfig,
     ckpt_path: str,
     device_index: int = 0,
-) -> tuple[AutoProcessor, Qwen3VLForConditionalGeneration, QDSMSConvInjector, QwenVLCollator]:
-    """加载单卡 Qwen3-VL-8B 底座 + Adapter 增量权重，并构造推理模式左填充 Collator。"""
+):
+    """加载单卡 Qwen3-VL-8B 底座 + Adapter/LoRA 增量权重，并构造推理模式左填充 Collator。"""
     assert os.path.isfile(ckpt_path), f"Adapter 权重文件不存在: {ckpt_path}"
     ckpt_meta = torch.load(ckpt_path, map_location="cpu", weights_only=True)["arch_config"]
-    cfg.use_spatial_gate = bool(ckpt_meta["use_spatial_gate"])
+    cfg.adapter_type = str(ckpt_meta.get("adapter_type", "q_ds_msconv"))
+    if cfg.adapter_type == "lora":
+        cfg.lora_r = int(ckpt_meta["lora_r"])
+        cfg.lora_alpha = int(ckpt_meta["lora_alpha"])
+        cfg.lora_dropout = float(ckpt_meta.get("lora_dropout", cfg.lora_dropout))
+        cfg.lora_target_modules = tuple(ckpt_meta["lora_target_modules"])
+    else:
+        cfg.use_spatial_gate = bool(ckpt_meta["use_spatial_gate"])
 
     processor = AutoProcessor.from_pretrained(
         cfg.model_path, min_pixels=cfg.min_pixels, max_pixels=cfg.max_pixels
@@ -46,7 +53,12 @@ def load_infer_model(
     model.generation_config.top_p = None
     model.generation_config.top_k = None
 
-    injector = QDSMSConvInjector.from_config(model, processor.tokenizer, cfg)
+    if cfg.adapter_type == "lora":
+        injector = LoraInjector.from_config(model, processor.tokenizer, cfg)
+    elif cfg.adapter_type == "q_ds_msconv":
+        injector = QDSMSConvInjector.from_config(model, processor.tokenizer, cfg)
+    else:
+        raise AssertionError(f"不支持的权重 adapter_type: {cfg.adapter_type}")
     injector.load_adapter(ckpt_path)
     injector.set_eval_mode()
     collator = QwenVLCollator(processor, cfg.system_prompt, mode="infer")

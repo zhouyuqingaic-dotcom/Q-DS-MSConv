@@ -11,20 +11,32 @@
 
 from config.base_config import BaseConfig
 from data.base import BaseVQADataset, QwenVLCollator
+from data.pathvqa import PathVQADataset
 from data.slake import SlakeDataset
+from data.vqa_rad import VqaRadDataset
 
 DATASET_REGISTRY: dict[str, type[BaseVQADataset]] = {
     "slake": SlakeDataset,
+    "vqa_rad": VqaRadDataset,
+    "pathvqa": PathVQADataset,
 }
 
 
 def build_dataset(cfg: BaseConfig, split: str) -> BaseVQADataset:
     """根据配置中的 dataset_name 构建对应 VQA 数据集实例。"""
-    key = cfg.dataset_name.strip().lower()
+    key = cfg.dataset_name.strip().lower().replace("-", "_")
     assert key in DATASET_REGISTRY, (
         f"未注册的数据集实现: '{cfg.dataset_name}'，当前可选: {sorted(DATASET_REGISTRY.keys())}"
     )
     return DATASET_REGISTRY[key](cfg=cfg, split=split)
 
 
-__all__ = ["BaseVQADataset", "QwenVLCollator", "SlakeDataset", "DATASET_REGISTRY", "build_dataset"]
+__all__ = [
+    "BaseVQADataset",
+    "QwenVLCollator",
+    "SlakeDataset",
+    "VqaRadDataset",
+    "PathVQADataset",
+    "DATASET_REGISTRY",
+    "build_dataset",
+]

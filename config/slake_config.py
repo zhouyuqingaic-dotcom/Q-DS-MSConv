@@ -64,7 +64,6 @@ class SlakeConfig(BaseConfig):
 
     # SLAKE 评测协议：CLOSED 题走严格规则匹配，仅对规则未命中的 OPEN 开放题调用 DeepSeek 临床语义复核
     judge_target_categories: tuple[str, ...] = ("OPEN",)
-    # 沿用 MedVQA-CMDA-SSM 临床等价三档裁判标准（correct / partially_correct / incorrect），便于跨项目横向对齐
     judge_system_prompt: str = (
         "You are an expert evaluator for medical visual question answering. "
         "Evaluate whether the Prediction correctly answers the given Question relative to the provided Ground Truth.\n\n"

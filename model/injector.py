@@ -98,6 +98,10 @@ class QDSMSConvInjector:
         """返回仅属于 Adapter 的可训练参数列表，供优化器或 DeepSpeed 使用。"""
         return [p for p in self.adapter.parameters() if p.requires_grad]
 
+    def count_trainable_params(self) -> int:
+        """返回精确的 Adapter 可训练参数总量。"""
+        return self.adapter.count_trainable_params()
+
     def set_train_mode(self) -> None:
         """底座保持 eval 避免随机性，仅 Adapter 切至 train 模式。"""
         self.base_model.eval()
